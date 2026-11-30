@@ -84,15 +84,19 @@ def zero_stock_by_code(db, products):
     return {code: quantity for code, quantity in quantities.items() if quantity == 0}
 
 
-def build_preview(products, quantities):
-    rows = "".join(
-        f"<tr><td>{escape(code)}</td><td>{escape(name)}</td><td>{escape(manager or '')}</td>"
-        f"<td>{format(quantities.get(code, 0), '.15g').replace('.', ',')}</td></tr>"
-        for code, name, manager in products
-    )
-    return ("<h2>Товары с нулевым остатком в папке НЕНУЖНОЕ</h2><table border='1' cellpadding='6'>"
-            f"<tr><th>Код</th><th>Наименование</th><th>Менеджер</th>"
-            f"<th>Остаток: {WAREHOUSE_NAME}</th></tr>" + rows + "</table>")
+def build_email_bodies(products, quantities):
+    title = "Товары с нулевым остатком в папке НЕНУЖНОЕ"
+    headers = ("Код", "Наименование", "Менеджер", f"Остаток: {WAREHOUSE_NAME}")
+    html_rows = ["<tr>" + "".join(f"<th>{escape(header)}</th>" for header in headers) + "</tr>"]
+    plain_rows = [title, "", " | ".join(headers)]
+    for code, name, manager in products:
+        balance = format(quantities.get(code, 0), ".15g").replace(".", ",")
+        fields = (code, name, manager or "", balance)
+        html_rows.append("<tr>" + "".join(f"<td>{escape(field)}</td>" for field in fields) + "</tr>")
+        plain_rows.append(" | ".join(" ".join(field.split()) for field in fields))
+
+    html = f"<h2>{title}</h2><table border='1' cellpadding='6'>" + "".join(html_rows) + "</table>"
+    return html, "\n".join(plain_rows)
 
 
 def build_attachment(products):
@@ -127,12 +131,12 @@ def run_due(db, now=None):
         setting.last_run_date = today
         db.commit()
         return "empty"
-    html = build_preview(added, quantities)
+    html, plain_text = build_email_bodies(added, quantities)
     status = "sent"
     try:
         send_email(db, targets, NAME, html, extra_attachments=[
             (build_attachment(added), "НЕНУЖНОЕ.xls", "vnd.ms-excel"),
-        ])
+        ], plain_text=plain_text)
     except Exception:
         status = "error"
         logger.warning("unneeded_folder_digest status=error count=%d", len(added))

@@ -1,5 +1,7 @@
 import unittest
 from datetime import datetime
+from email import policy
+from email.parser import BytesParser
 from zoneinfo import ZoneInfo
 from unittest.mock import patch
 
@@ -140,14 +142,26 @@ class UnneededFolderTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             update_unneeded_folder_settings(ScenarioSettingIn(enabled=True, send_time='22:30', recipients=['bad']), self.db)
 
-    def test_real_email_mime_has_only_xls_attachment(self):
-        self.add('0002', 'Новый', 'НЕНУЖНОЕ|Новый')
+    def test_email_mime_contains_table_in_both_versions_and_keeps_xls_attachment(self):
+        self.add('0002', 'Новый <товар>', 'НЕНУЖНОЕ|Новый <товар>', manager='Иван & Анна')
         self.db.commit()
         with patch('app.services.monthly_promotion._smtp') as smtp:
             self.assertEqual(service.run_due(self.db, self.now), 'sent')
-            message = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+            sent = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+            message = BytesParser(policy=policy.default).parsebytes(sent.as_bytes(policy=policy.SMTP))
+            self.assertEqual(message.get_content_type(), 'multipart/mixed')
+            body = next(message.iter_parts())
+            self.assertEqual(body.get_content_type(), 'multipart/alternative')
+            plain = body.get_body(preferencelist=('plain',)).get_content()
+            html = body.get_body(preferencelist=('html',)).get_content()
+            self.assertIn('Код | Наименование | Менеджер | Остаток: Авиаторов Зал+Склад', plain)
+            self.assertIn('0002 | Новый <товар> | Иван & Анна | 0', plain)
+            self.assertNotIn('Для просмотра письма требуется HTML-клиент', plain)
+            self.assertIn("<table", html)
+            self.assertIn('<td>0002</td><td>Новый &lt;товар&gt;</td><td>Иван &amp; Анна</td><td>0</td>', html)
             attachments = list(message.iter_attachments())
             self.assertEqual(len(attachments), 1)
+            self.assertEqual(attachments[0].get_filename(), 'НЕНУЖНОЕ.xls')
             self.assertEqual(attachments[0].get_content_type(), 'application/vnd.ms-excel')
             sheet = xlrd.open_workbook(file_contents=attachments[0].get_payload(decode=True)).sheet_by_index(0)
             self.assertEqual(sheet.col_values(0), ['', '0002'])
