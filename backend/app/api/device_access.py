@@ -386,12 +386,14 @@ def cancel(device_id: int, replacement_id: int, db: Session = Depends(get_db)):
     return public_device(replacement)
 
 
-@proxy_router.get("/verify", status_code=204)
-def verify(request: Request, db: Session = Depends(get_db)):
+def verify_proxy(request: Request):
     secret = settings.device_proxy_secret
     provided = request.headers.get("x-vr-device-secret", "")
     if not secret or not secrets.compare_digest(provided.encode(), secret.encode()):
         raise HTTPException(403)
+
+
+def verify_device(request: Request, db: Session):
     if request.headers.get("x-vr-device-verify") != "SUCCESS":
         raise HTTPException(403)
     pem = request.headers.get("x-vr-device-certificate", "")
@@ -418,3 +420,20 @@ def verify(request: Request, db: Session = Depends(get_db)):
         ).values(last_seen_at=now))
         db.commit()
     return Response(status_code=204)
+
+
+@proxy_router.get("/verify", status_code=204)
+def verify(request: Request, db: Session = Depends(get_db)):
+    verify_proxy(request)
+    return verify_device(request, db)
+
+
+@proxy_router.get("/verify-folders", status_code=204)
+def verify_folders(request: Request, db: Session = Depends(get_db)):
+    """Only the exact folders location delegates to this verifier."""
+    verify_proxy(request)
+    scheme, _, supplied = request.headers.get("authorization", "").partition(" ")
+    token = settings.internal_api_token
+    if token and scheme.lower() == "bearer" and secrets.compare_digest(supplied.strip().encode(), token.encode()):
+        return Response(status_code=204)
+    return verify_device(request, db)

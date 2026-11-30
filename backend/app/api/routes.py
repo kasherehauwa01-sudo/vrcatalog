@@ -34,6 +34,7 @@ from openpyxl.utils.units import pixels_to_EMU
 from PIL import Image as PillowImage, ImageDraw
 import xlsxwriter
 from sqlalchemy import func
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
 from app.db.session import SessionLocal, get_db
@@ -49,6 +50,7 @@ from app.schemas.catalog import AnalogSelectionSettingIn, AnalogSelectionSetting
 from app.services.analogs import available_characteristics, find_product_analogs, get_analog_settings, primary_properties
 from app.services.catalog import catalog_product_query, decorate, folder_paths, integration_batch_product_info, integration_brands, integration_catalog_tree, integration_filter_definitions, integration_filter_options, integration_product_category_map, integration_product_search, list_filters, meta, product_query, paginated_products, product_type_name
 from app.services.logging import add_log
+from app.services.catalog_dictionary import DictionaryUnavailable, mark_dictionaries_dirty, read_dictionary
 from app.services.export_layout import (
     FORM_HEADERS, PRICE_PAIRS, PURCHASE_PRICE_TYPE, adjusted_price, archive_name,
     export_plan, export_prices, export_stocks, form_columns, form_price,
@@ -149,13 +151,29 @@ def require_integration_token(authorization: str | None) -> None:
         raise HTTPException(403, "Недостаточно прав для доступа")
 
 
+def directory_response(endpoint, operation):
+    started = time.perf_counter()
+    try:
+        data, cache = operation()
+    except (DictionaryUnavailable, SQLAlchemyError) as error:
+        cache = str(error) if isinstance(error, DictionaryUnavailable) else "unavailable"
+        logger.warning("catalog_directory endpoint=%s cache=%s error=%s elapsed_ms=%.1f",
+                       endpoint, cache, type(error).__name__, (time.perf_counter() - started) * 1000)
+        raise HTTPException(503, "Справочник каталога временно недоступен",
+                            headers={"Retry-After": "30"}) from None
+    logger.info("catalog_directory endpoint=%s cache=%s elapsed_ms=%.1f",
+                endpoint, cache, (time.perf_counter() - started) * 1000)
+    return data
+
+
 @router.get("/integration/product-filters", response_model=IntegrationFiltersResponse)
 def integration_product_filters(
     db: Session = Depends(get_db),
     authorization: Annotated[str | None, Header()] = None,
 ):
     require_integration_token(authorization)
-    return {"filters": integration_filter_definitions(db)}
+    return {"filters": directory_response("integration/product-filters",
+                                          lambda: read_dictionary(db, "filters", integration_filter_definitions))}
 
 
 @router.get("/integration/catalog-tree", response_model=list[IntegrationCatalogNode])
@@ -164,7 +182,7 @@ def integration_catalog_tree_endpoint(
     authorization: Annotated[str | None, Header()] = None,
 ):
     require_integration_token(authorization)
-    return integration_catalog_tree(db)
+    return directory_response("integration/catalog-tree", lambda: (integration_catalog_tree(db), "live"))
 
 
 @router.get("/integration/brands", response_model=IntegrationBrandsResponse)
@@ -197,7 +215,8 @@ def integration_product_filter_options(
 ):
     require_integration_token(authorization)
     try:
-        values, total = integration_filter_options(db, filter_key, search, page, page_size)
+        values, total = directory_response("integration/product-filters/options",
+                                           lambda: (integration_filter_options(db, filter_key, search, page, page_size), "live"))
     except KeyError as exc:
         raise HTTPException(422, f"Неизвестный фильтр: {filter_key}") from exc
     return {
@@ -663,6 +682,8 @@ def download_report_photos(payload: PhotoReportDownloadIn, db: Session = Depends
 def delete_products(product_ids: list[int] = Body(...), db: Session = Depends(get_db)):
     deleted = db.query(Product).filter(Product.id.in_(product_ids)).delete(synchronize_session=False)
     add_log(db, "products_delete", f"Удалено товаров: {deleted}")
+    if deleted:
+        mark_dictionaries_dirty(db)
     db.commit()
     return {"deleted": deleted}
 
@@ -992,7 +1013,7 @@ def catalog_sections(db: Session = Depends(get_db)):
 
 @router.get("/filters/folders", response_model=list[str])
 def catalog_folders(db: Session = Depends(get_db)):
-    return folder_paths(db)
+    return directory_response("filters/folders", lambda: read_dictionary(db, "folders", folder_paths))
 
 
 @router.get("/catalog-categories/status", dependencies=[Depends(require_admin)])

@@ -10,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
 from app.services.logging import add_log
+from app.services.catalog_dictionary import mark_dictionaries_dirty
 from app.services.notifications import add_notification
 
 from app.models.catalog import Analog, Barcode, ImportRun, Price, Product, ProductImage, ProductProperty, Stock
@@ -210,6 +211,7 @@ class XMLCatalogImporter:
             old_runs = db.query(ImportRun).order_by(ImportRun.created_at.desc()).offset(10).all()
             for old in old_runs:
                 db.delete(old)
+            mark_dictionaries_dirty(db)
             db.commit()
         except Exception as exc:
             db.rollback()

@@ -12,6 +12,7 @@ from app.db.schema_migrations import ensure_price_columns, ensure_product_column
 from app.db.session import Base, SessionLocal, engine
 from app.models import catalog  # noqa: F401
 from app.services.xml_auto_import import start_worker
+from app.services.catalog_dictionary import start_dictionary_worker
 from app.services import monthly_promotion  # noqa: F401 — регистрирует журнал изменений
 
 logging.basicConfig(level=logging.INFO)
@@ -48,6 +49,7 @@ def start_xml_auto_import() -> None:
     if os.environ.get("VR_BACKGROUND_JOBS_ENABLED", "0") != "1":
         return
 
+    start_dictionary_worker()
     with SessionLocal() as db:
         monthly_promotion.initialize_promotion_snapshot(db)
     start_worker()

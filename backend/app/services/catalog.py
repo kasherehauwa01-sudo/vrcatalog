@@ -346,7 +346,7 @@ def integration_catalog_tree(db: Session) -> list[dict]:
     rows = (
         db.query(section.label("name"))
         .filter(Product.section.isnot(None), section != "")
-        .distinct()
+        .group_by(section)
         .order_by(func.lower(section), section)
         .all()
     )

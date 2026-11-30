@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, func, text
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
@@ -479,3 +479,14 @@ class DeviceCertificate(Base):
     replaces_id: Mapped[int | None] = mapped_column(ForeignKey("device_certificates.id", name="fk_device_replacement_original"))
     activated_at: Mapped[datetime | None] = mapped_column(DateTime)
     crl_pending: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+
+
+class CatalogDictionary(Base):
+    __tablename__ = "catalog_dictionary"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    dirty_since: Mapped[datetime | None] = mapped_column(DateTime)
+    built_at: Mapped[datetime | None] = mapped_column(DateTime)
+    filters: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
+    folders: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
