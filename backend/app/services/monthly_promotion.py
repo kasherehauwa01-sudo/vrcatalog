@@ -169,13 +169,15 @@ def send_email(
     attachment: bytes | None = None,
     attachment_name: str = "Изменения товаров Акция месяца.xlsx",
     extra_attachments: list[tuple[bytes, str, str]] | None = None,
+    *,
+    plain_text: str | None = None,
 ) -> None:
     mail = get_mail_setting(db)
     message = EmailMessage()
     message["Subject"] = subject
     message["From"] = f"{mail.sender_name} <{mail.sender_email}>" if mail.sender_name else mail.sender_email
     message["To"] = ", ".join(to)
-    message.set_content("Для просмотра письма требуется HTML-клиент.")
+    message.set_content(plain_text if plain_text is not None else "Для просмотра письма требуется HTML-клиент.")
     message.add_alternative(html, subtype="html")
     if attachment is not None:
         message.add_attachment(
